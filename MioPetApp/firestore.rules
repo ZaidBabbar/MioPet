@@ -1,0 +1,52 @@
+rules_version = '2';
+
+// MioPet Firestore security rules.
+// Paste this file into Firebase console > Firestore Database > Rules > Publish.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+    function petDoc(petId) {
+      return get(/databases/$(database)/documents/pets/$(petId));
+    }
+    function isMember(petId) {
+      return signedIn() && request.auth.uid in petDoc(petId).data.memberIds;
+    }
+    function canWrite(petId) {
+      return isMember(petId) && petDoc(petId).data.members[request.auth.uid] in ['OWNER', 'EDITOR'];
+    }
+
+    // User profiles: any signed-in user can look up a name/email (needed to invite family),
+    // but only the owner of the profile can change it. Private sub-data is owner-only.
+    match /users/{uid} {
+      allow read: if signedIn();
+      allow write: if signedIn() && request.auth.uid == uid;
+      match /{sub=**} {
+        allow read, write: if signedIn() && request.auth.uid == uid;
+      }
+    }
+
+    // Pets: members can read; only the owner can change the pet profile or Care Circle.
+    match /pets/{petId} {
+      allow create: if signedIn()
+        && request.resource.data.ownerId == request.auth.uid
+        && request.auth.uid in request.resource.data.memberIds;
+      allow read: if signedIn() && request.auth.uid in resource.data.memberIds;
+      allow update, delete: if signedIn() && resource.data.ownerId == request.auth.uid;
+
+      // Records, reminders, done-logs and food stock: members read, owner/editor write, viewer read-only.
+      match /{coll}/{docId} {
+        allow read: if isMember(petId);
+        allow create, update, delete: if canWrite(petId);
+      }
+    }
+
+    // Contact Us messages: a user can send and read only their own messages.
+    match /supportMessages/{id} {
+      allow create: if signedIn() && request.resource.data.userId == request.auth.uid;
+      allow read: if signedIn() && resource.data.userId == request.auth.uid;
+    }
+  }
+}
